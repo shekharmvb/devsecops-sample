@@ -133,7 +133,8 @@ jobs:
         uses: SonarSource/sonarqube-scan-action@v8
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+          # Empty secret => SonarQube Cloud. Set SONAR_HOST_URL only for a self-hosted server.
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL || 'https://sonarcloud.io' }}
         with:
           # Block until the Quality Gate is computed; fail the job if it is red
           args: >
