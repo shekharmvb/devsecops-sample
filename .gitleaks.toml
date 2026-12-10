@@ -12,15 +12,18 @@ regex = '''acme_(live|test)_[0-9a-f]{32}'''
 keywords = ["acme_live_", "acme_test_"]
 tags = ["internal", "token"]
 
-[allowlist]
+  # The README documents a fake demo token for this rule
+  [[rules.allowlists]]
+  description = "Demo token in documentation"
+  paths = ['''(^|/)README\.md$''']
+
+# Global allowlist (applies to every rule, including the built-in ones)
+[[allowlists]]
 description = "Paths and values that are safe to ignore"
 paths = [
   '''app/package-lock\.json''',
   '''(^|/)test/fixtures/''',
 ]
-# Known dummy values used in docs/tests
-
 regexes = [
   '''EXAMPLE_KEY_DO_NOT_USE''',
-  '''acme_live_0123456789abcdef0123456789abcdef''',
 ]
