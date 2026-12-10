@@ -53,7 +53,7 @@ jobs:
       contents: read
       security-events: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # full history so old commits are scanned too
 
@@ -80,7 +80,7 @@ jobs:
     name: Secrets - TruffleHog
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -105,12 +105,12 @@ jobs:
         if: env.HAS_SONAR != 'true'
         run: echo "::warning::SONAR_TOKEN secret not set - skipping SonarQube analysis"
 
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         if: env.HAS_SONAR == 'true'
         with:
           fetch-depth: 0 # needed for blame / new-code detection
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         if: env.HAS_SONAR == 'true'
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -148,10 +148,10 @@ jobs:
       contents: read
       security-events: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Trivy config scan (Dockerfile, k8s, Terraform, ...)
-        uses: aquasecurity/trivy-action@v0.35.0 # pin to full SHA (see header)
+        uses: aquasecurity/trivy-action@v0.36.0 # pin to full SHA (see header)
         with:
           scan-type: config
           scan-ref: .
@@ -178,9 +178,9 @@ jobs:
       contents: read
       security-events: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -192,7 +192,7 @@ jobs:
 
       # Cache the NVD database; first run without cache takes a long time
       - name: Cache Dependency-Check data
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.dependency-check-data
           key: dependency-check-${{ runner.os }}-${{ github.run_id }}
@@ -227,7 +227,7 @@ jobs:
 
       - name: Upload Dependency-Check reports
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: dependency-check-report
           path: reports/
@@ -240,10 +240,10 @@ jobs:
       contents: read
       security-events: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Trivy fs scan (deps from lockfiles)
-        uses: aquasecurity/trivy-action@v0.35.0 # pin to full SHA (see header)
+        uses: aquasecurity/trivy-action@v0.36.0 # pin to full SHA (see header)
         with:
           scan-type: fs
           scan-ref: .
@@ -264,7 +264,7 @@ jobs:
 
       - name: Generate CycloneDX SBOM
         if: always()
-        uses: aquasecurity/trivy-action@v0.35.0 # pin to full SHA (see header)
+        uses: aquasecurity/trivy-action@v0.36.0 # pin to full SHA (see header)
         with:
           scan-type: fs
           scan-ref: .
@@ -274,7 +274,7 @@ jobs:
 
       - name: Upload SBOM
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: sbom
           path: sbom.cdx.json
@@ -290,13 +290,13 @@ jobs:
       contents: read
       security-events: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Build image
         run: docker build -t "${IMAGE_NAME}:${{ github.sha }}" .
 
       - name: Trivy image scan
-        uses: aquasecurity/trivy-action@v0.35.0 # pin to full SHA (see header)
+        uses: aquasecurity/trivy-action@v0.36.0 # pin to full SHA (see header)
         with:
           image-ref: ${{ env.IMAGE_NAME }}:${{ github.sha }}
           scanners: vuln,secret,misconfig
@@ -310,7 +310,7 @@ jobs:
 
       - name: Show Trivy image findings (table)
         if: failure()
-        uses: aquasecurity/trivy-action@v0.35.0 # pin to full SHA (see header)
+        uses: aquasecurity/trivy-action@v0.36.0 # pin to full SHA (see header)
         with:
           image-ref: ${{ env.IMAGE_NAME }}:${{ github.sha }}
           scanners: vuln,secret,misconfig
@@ -330,7 +330,7 @@ jobs:
       - name: Save image for DAST
         run: docker save "${IMAGE_NAME}:${{ github.sha }}" | gzip > image.tar.gz
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: app-image
           path: image.tar.gz
@@ -347,9 +347,9 @@ jobs:
       contents: read
       issues: write # ZAP can open/update an issue with findings (allow_issue_writing)
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v8
         with:
           name: app-image
 
@@ -365,7 +365,7 @@ jobs:
 
       # Passive scan, fast: runs on every PR/push
       - name: ZAP baseline scan
-        uses: zaproxy/action-baseline@v0.14.0
+        uses: zaproxy/action-baseline@v0.15.0
         with:
           target: http://localhost:3000
           rules_file_name: .zap/rules.tsv
@@ -377,7 +377,7 @@ jobs:
       # Active attack scan: only on main and the weekly schedule (slow + noisy)
       - name: ZAP full scan
         if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push')
-        uses: zaproxy/action-full-scan@v0.12.0
+        uses: zaproxy/action-full-scan@v0.13.0
         with:
           target: http://localhost:3000
           rules_file_name: .zap/rules.tsv
