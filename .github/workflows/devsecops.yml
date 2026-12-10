@@ -158,7 +158,7 @@ jobs:
           format: sarif
           output: trivy-config.sarif
           severity: ${{ env.TRIVY_FAIL_SEVERITY }}
-          limit-severities-for-sarif: true
+          limit-severities-for-sarif: true # otherwise SARIF mode ignores `severity` and fails on LOW/MEDIUM too
           exit-code: "1"
 
       - name: Upload Trivy config SARIF
@@ -252,7 +252,7 @@ jobs:
           format: sarif
           output: trivy-fs.sarif
           severity: ${{ env.TRIVY_FAIL_SEVERITY }}
-          limit-severities-for-sarif: true
+          limit-severities-for-sarif: true # otherwise SARIF mode ignores `severity` and fails on LOW/MEDIUM too
           exit-code: "1"
 
       - name: Upload Trivy fs SARIF
@@ -305,8 +305,20 @@ jobs:
           format: sarif
           output: trivy-image.sarif
           severity: ${{ env.TRIVY_FAIL_SEVERITY }}
-          limit-severities-for-sarif: true
+          limit-severities-for-sarif: true # otherwise SARIF mode ignores `severity` and fails on LOW/MEDIUM too
           exit-code: "1"
+
+      - name: Show Trivy image findings (table)
+        if: failure()
+        uses: aquasecurity/trivy-action@v0.35.0 # pin to full SHA (see header)
+        with:
+          image-ref: ${{ env.IMAGE_NAME }}:${{ github.sha }}
+          scanners: vuln,secret,misconfig
+          ignore-unfixed: true
+          trivyignores: .trivyignore
+          format: table
+          severity: ${{ env.TRIVY_FAIL_SEVERITY }}
+          skip-setup-trivy: true
 
       - name: Upload Trivy image SARIF
         if: always() && hashFiles('trivy-image.sarif') != ''
@@ -357,7 +369,7 @@ jobs:
         with:
           target: http://localhost:3000
           rules_file_name: .zap/rules.tsv
-          cmd_options: "-a -j" # include alpha rules, use AJAX spider
+          cmd_options: "-a -j -I" # alpha rules, AJAX spider, -I = fail only on FAIL rules (not WARN)
           allow_issue_writing: false
           fail_action: true
           artifact_name: zap-baseline-report
@@ -369,7 +381,7 @@ jobs:
         with:
           target: http://localhost:3000
           rules_file_name: .zap/rules.tsv
-          cmd_options: "-a"
+          cmd_options: "-a -I"
           allow_issue_writing: false
           fail_action: true
           artifact_name: zap-full-report

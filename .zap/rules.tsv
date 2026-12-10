@@ -9,3 +9,4 @@
 40012	FAIL	(Cross Site Scripting - Reflected)
 40018	FAIL	(SQL Injection)
 90019	FAIL	(Server Side Code Injection)
+90005	IGNORE	(Sec-Fetch-* request headers - client-side, not applicable to server)
