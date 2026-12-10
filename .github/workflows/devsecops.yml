@@ -97,18 +97,28 @@ jobs:
   sonarqube:
     name: SAST - SonarQube
     runs-on: ubuntu-latest
+    env:
+      # Lets the job skip cleanly until the SONAR_TOKEN secret exists
+      HAS_SONAR: ${{ secrets.SONAR_TOKEN != '' }}
     steps:
+      - name: Sonar not configured
+        if: env.HAS_SONAR != 'true'
+        run: echo "::warning::SONAR_TOKEN secret not set - skipping SonarQube analysis"
+
       - uses: actions/checkout@v6
+        if: env.HAS_SONAR == 'true'
         with:
           fetch-depth: 0 # needed for blame / new-code detection
 
       - uses: actions/setup-node@v6
+        if: env.HAS_SONAR == 'true'
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: app/package-lock.json
 
       - name: Install & test with coverage
+        if: env.HAS_SONAR == 'true'
         working-directory: app
         run: |
           npm ci
@@ -116,8 +126,10 @@ jobs:
 
       # Works for both SonarQube Server and SonarQube Cloud.
       #  - Server: set SONAR_HOST_URL secret to your server URL
-      #  - Cloud : leave SONAR_HOST_URL unset and set sonar.organization in sonar-project.properties
+      #  - Cloud : leave SONAR_HOST_URL unset (defaults to https://sonarcloud.io) and set
+      #            sonar.organization + sonar.projectKey in sonar-project.properties
       - name: SonarQube scan
+        if: env.HAS_SONAR == 'true'
         uses: SonarSource/sonarqube-scan-action@v8
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
