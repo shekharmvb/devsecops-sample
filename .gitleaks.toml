@@ -19,9 +19,6 @@ paths = [
   '''(^|/)test/fixtures/''',
 ]
 # Known dummy values used in docs/tests
-regexes = [
-  '''EXAMPLE_KEY_DO_NOT_USE''',
-]
 
 regexes = [
   '''EXAMPLE_KEY_DO_NOT_USE''',
