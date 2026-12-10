@@ -8,7 +8,10 @@ RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 FROM node:22-alpine
 ENV NODE_ENV=production PORT=3000
 WORKDIR /app
-RUN apk upgrade --no-cache
+RUN apk upgrade --no-cache \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx \
+           /opt/yarn* /usr/local/bin/yarn /usr/local/bin/yarnpkg /usr/local/bin/corepack \
+           /usr/local/lib/node_modules/corepack
 COPY --from=deps --chown=node:node /app/node_modules ./node_modules
 COPY --chown=node:node app/package.json ./
 COPY --chown=node:node app/src ./src
