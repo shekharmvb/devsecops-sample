@@ -1,11 +1,11 @@
 # syntax=docker/dockerfile:1
 # Pin the base image by digest in real projects: node:22-alpine@sha256:<digest>
-FROM node:22-alpine AS deps
+FROM node:25-alpine AS deps
 WORKDIR /app
 COPY app/package.json app/package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 
-FROM node:22-alpine
+FROM node:25-alpine
 ENV NODE_ENV=production PORT=3000
 WORKDIR /app
 RUN apk upgrade --no-cache \
