@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  OWASP Dependency-Check suppressions (false positives / accepted risks).
+  Every entry needs a <notes> reason and an until= expiry date.
+-->
+<suppressions xmlns="https://jeremylong.github.io/DependencyCheck/dependency-suppression.1.3.xsd">
+  <!-- Example:
+  <suppress until="2027-03-31Z">
+    <notes>False positive: CPE matches a different product with the same name. SEC-123</notes>
+    <packageUrl regex="true">^pkg:npm/example-package@.*$</packageUrl>
+    <cve>CVE-2099-00000</cve>
+  </suppress>
+  -->
+</suppressions>

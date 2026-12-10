@@ -1,0 +1,4 @@
+# Accepted risks for Trivy. One ID per line; always add a reason and an expiry.
+# Format supports an expiry date:  CVE-2099-00000 exp:2027-03-31
+#
+# CVE-2099-00000 exp:2027-03-31  # example: not reachable, fix pending upstream (JIRA SEC-123)

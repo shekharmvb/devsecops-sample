@@ -1,0 +1,394 @@
+# =============================================================================
+# DevSecOps pipeline
+#
+#   Secrets  : Gitleaks + TruffleHog (verified secrets only)
+#   SAST     : SonarQube / SonarQube Cloud (+ quality gate) + Trivy IaC/misconfig
+#   SCA      : OWASP Dependency-Check + Trivy filesystem scan + CycloneDX SBOM
+#   Container: Trivy image scan
+#   DAST     : OWASP ZAP baseline (every run) + ZAP full scan (main / nightly)
+#
+# Every scanner that emits SARIF is uploaded to GitHub code scanning
+# (Security tab -> Code scanning), each with its own category.
+#
+# SUPPLY-CHAIN NOTE: in March 2026 most aquasecurity/trivy-action tags were
+# force-pushed to a credential stealer (CVE-2026-33634). Tags are mutable.
+# Before using this in production, pin EVERY `uses:` below to a full 40-char
+# commit SHA, e.g. run `pinact run` or StepSecurity's "Secure Workflow", and
+# let Dependabot (.github/dependabot.yml) bump the SHAs.
+# =============================================================================
+name: DevSecOps
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "17 7 * * 1" # weekly full DAST + fresh CVE data (Mon 07:17 UTC)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: devsecops-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE_NAME: devsecops-sample
+  NODE_VERSION: "22"
+  # Severity policy used by the Trivy gates
+  TRIVY_FAIL_SEVERITY: CRITICAL,HIGH
+  # Fail OWASP Dependency-Check at/above this CVSS score
+  DC_FAIL_CVSS: "7"
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1. SECRETS SCANNING
+  # ---------------------------------------------------------------------------
+  gitleaks:
+    name: Secrets - Gitleaks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0 # full history so old commits are scanned too
+
+      # Uses the gitleaks CLI image directly: no GITLEAKS_LICENSE needed
+      # (gitleaks/gitleaks-action requires a license for organization repos).
+      - name: Run Gitleaks
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/repo" \
+            ghcr.io/gitleaks/gitleaks:v8.28.0 git /repo \
+            --config /repo/.gitleaks.toml \
+            --redact \
+            --report-format sarif \
+            --report-path /repo/gitleaks.sarif \
+            --exit-code 1
+
+      - name: Upload Gitleaks SARIF
+        if: always() && hashFiles('gitleaks.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: gitleaks.sarif
+          category: gitleaks
+
+  trufflehog:
+    name: Secrets - TruffleHog
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      # On PRs/pushes the action scans only the new commits (base..head).
+      # --results=verified,unknown => fail on secrets that are live or could not be checked.
+      - name: Run TruffleHog
+        uses: trufflesecurity/trufflehog@main # pin to a release SHA
+        with:
+          extra_args: --results=verified,unknown
+
+  # ---------------------------------------------------------------------------
+  # 2. SAST
+  # ---------------------------------------------------------------------------
+  sonarqube:
+    name: SAST - SonarQube
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0 # needed for blame / new-code detection
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install & test with coverage
+        working-directory: app
+        run: |
+          npm ci
+          npm run test:coverage
+
+      # Works for both SonarQube Server and SonarQube Cloud.
+      #  - Server: set SONAR_HOST_URL secret to your server URL
+      #  - Cloud : leave SONAR_HOST_URL unset and set sonar.organization in sonar-project.properties
+      - name: SonarQube scan
+        uses: SonarSource/sonarqube-scan-action@v8
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+        with:
+          # Block until the Quality Gate is computed; fail the job if it is red
+          args: >
+            -Dsonar.qualitygate.wait=true
+            -Dsonar.qualitygate.timeout=300
+
+  trivy-config:
+    name: SAST - Trivy IaC/misconfig
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Trivy config scan (Dockerfile, k8s, Terraform, ...)
+        uses: aquasecurity/trivy-action@v0.35.0 # pin to full SHA (see header)
+        with:
+          scan-type: config
+          scan-ref: .
+          format: sarif
+          output: trivy-config.sarif
+          severity: ${{ env.TRIVY_FAIL_SEVERITY }}
+          exit-code: "1"
+
+      - name: Upload Trivy config SARIF
+        if: always() && hashFiles('trivy-config.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: trivy-config.sarif
+          category: trivy-config
+
+  # ---------------------------------------------------------------------------
+  # 3. SCA
+  # ---------------------------------------------------------------------------
+  owasp-dependency-check:
+    name: SCA - OWASP Dependency-Check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install production deps
+        working-directory: app
+        run: npm ci --omit=dev --ignore-scripts
+
+      # Cache the NVD database; first run without cache takes a long time
+      - name: Cache Dependency-Check data
+        uses: actions/cache@v4
+        with:
+          path: ~/.dependency-check-data
+          key: dependency-check-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: dependency-check-${{ runner.os }}-
+
+      - name: Run OWASP Dependency-Check
+        env:
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }} # free key: https://nvd.nist.gov/developers/request-an-api-key
+        run: |
+          mkdir -p reports ~/.dependency-check-data
+          docker run --rm \
+            --user "$(id -u):$(id -g)" \
+            -v "${{ github.workspace }}:/src" \
+            -v "$HOME/.dependency-check-data:/usr/share/dependency-check/data" \
+            -v "${{ github.workspace }}/reports:/report" \
+            owasp/dependency-check:latest \
+            --scan /src/app \
+            --project "${{ github.repository }}" \
+            --format HTML --format SARIF --format JSON \
+            --out /report \
+            --suppression /src/dependency-check-suppression.xml \
+            --nvdApiKey "$NVD_API_KEY" \
+            --disableAssembly \
+            --failOnCVSS "${{ env.DC_FAIL_CVSS }}"
+
+      - name: Upload Dependency-Check SARIF
+        if: always() && hashFiles('reports/dependency-check-report.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: reports/dependency-check-report.sarif
+          category: owasp-dependency-check
+
+      - name: Upload Dependency-Check reports
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: dependency-check-report
+          path: reports/
+          retention-days: 14
+
+  trivy-fs:
+    name: SCA - Trivy filesystem + SBOM
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Trivy fs scan (deps from lockfiles)
+        uses: aquasecurity/trivy-action@v0.35.0 # pin to full SHA (see header)
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,license
+          ignore-unfixed: true
+          format: sarif
+          output: trivy-fs.sarif
+          severity: ${{ env.TRIVY_FAIL_SEVERITY }}
+          exit-code: "1"
+
+      - name: Upload Trivy fs SARIF
+        if: always() && hashFiles('trivy-fs.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: trivy-fs.sarif
+          category: trivy-fs
+
+      - name: Generate CycloneDX SBOM
+        if: always()
+        uses: aquasecurity/trivy-action@v0.35.0 # pin to full SHA (see header)
+        with:
+          scan-type: fs
+          scan-ref: .
+          format: cyclonedx
+          output: sbom.cdx.json
+          skip-setup-trivy: true
+
+      - name: Upload SBOM
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: sbom
+          path: sbom.cdx.json
+
+  # ---------------------------------------------------------------------------
+  # 4. BUILD + CONTAINER SCAN
+  # ---------------------------------------------------------------------------
+  build-image:
+    name: Build & scan image (Trivy)
+    runs-on: ubuntu-latest
+    needs: [gitleaks, trufflehog] # never build if secrets were found
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Build image
+        run: docker build -t "${IMAGE_NAME}:${{ github.sha }}" .
+
+      - name: Trivy image scan
+        uses: aquasecurity/trivy-action@v0.35.0 # pin to full SHA (see header)
+        with:
+          image-ref: ${{ env.IMAGE_NAME }}:${{ github.sha }}
+          scanners: vuln,secret,misconfig
+          ignore-unfixed: true
+          trivyignores: .trivyignore
+          format: sarif
+          output: trivy-image.sarif
+          severity: ${{ env.TRIVY_FAIL_SEVERITY }}
+          exit-code: "1"
+
+      - name: Upload Trivy image SARIF
+        if: always() && hashFiles('trivy-image.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: trivy-image.sarif
+          category: trivy-image
+
+      - name: Save image for DAST
+        run: docker save "${IMAGE_NAME}:${{ github.sha }}" | gzip > image.tar.gz
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: app-image
+          path: image.tar.gz
+          retention-days: 1
+
+  # ---------------------------------------------------------------------------
+  # 5. DAST
+  # ---------------------------------------------------------------------------
+  zap:
+    name: DAST - OWASP ZAP
+    runs-on: ubuntu-latest
+    needs: build-image
+    permissions:
+      contents: read
+      issues: write # ZAP can open/update an issue with findings (allow_issue_writing)
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: app-image
+
+      - name: Start application
+        run: |
+          gunzip -c image.tar.gz | docker load
+          docker run -d --name app -p 3000:3000 "${IMAGE_NAME}:${{ github.sha }}"
+          for i in $(seq 1 30); do
+            curl -fsS http://localhost:3000/health && exit 0
+            sleep 2
+          done
+          echo "App did not become healthy"; docker logs app; exit 1
+
+      # Passive scan, fast: runs on every PR/push
+      - name: ZAP baseline scan
+        uses: zaproxy/action-baseline@v0.14.0
+        with:
+          target: http://localhost:3000
+          rules_file_name: .zap/rules.tsv
+          cmd_options: "-a -j" # include alpha rules, use AJAX spider
+          allow_issue_writing: false
+          fail_action: true
+          artifact_name: zap-baseline-report
+
+      # Active attack scan: only on main and the weekly schedule (slow + noisy)
+      - name: ZAP full scan
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push')
+        uses: zaproxy/action-full-scan@v0.12.0
+        with:
+          target: http://localhost:3000
+          rules_file_name: .zap/rules.tsv
+          cmd_options: "-a"
+          allow_issue_writing: false
+          fail_action: true
+          artifact_name: zap-full-report
+
+      - name: App logs
+        if: always()
+        run: docker logs app || true
+
+  # ---------------------------------------------------------------------------
+  # 6. SECURITY GATE (single required status check for branch protection)
+  # ---------------------------------------------------------------------------
+  security-gate:
+    name: Security gate
+    runs-on: ubuntu-latest
+    if: always()
+    needs:
+      - gitleaks
+      - trufflehog
+      - sonarqube
+      - trivy-config
+      - owasp-dependency-check
+      - trivy-fs
+      - build-image
+      - zap
+    steps:
+      - name: Summarise
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "## DevSecOps results" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Check | Result |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          echo "$RESULTS" | jq -r 'to_entries[] | "| \(.key) | \(.value.result) |"' >> "$GITHUB_STEP_SUMMARY"
+          failed=$(echo "$RESULTS" | jq -r '[.[] | select(.result=="failure" or .result=="cancelled")] | length')
+          if [ "$failed" -gt 0 ]; then
+            echo "::error::$failed security check(s) failed"
+            exit 1
+          fi

@@ -1,0 +1,8 @@
+node_modules/
+coverage/
+reports/
+*.sarif
+sbom.cdx.json
+image.tar.gz
+.env
+.env.*

@@ -1,0 +1,24 @@
+# Extend the built-in Gitleaks ruleset and add project-specific allowlists.
+title = "devsecops-sample gitleaks config"
+
+[extend]
+useDefault = true
+
+# Example custom rule: internal API tokens like "acme_live_<32 hex>"
+[[rules]]
+id = "acme-internal-token"
+description = "ACME internal API token"
+regex = '''acme_(live|test)_[0-9a-f]{32}'''
+keywords = ["acme_live_", "acme_test_"]
+tags = ["internal", "token"]
+
+[allowlist]
+description = "Paths and values that are safe to ignore"
+paths = [
+  '''app/package-lock\.json''',
+  '''(^|/)test/fixtures/''',
+]
+# Known dummy values used in docs/tests
+regexes = [
+  '''EXAMPLE_KEY_DO_NOT_USE''',
+]
