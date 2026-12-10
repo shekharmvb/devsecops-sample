@@ -89,7 +89,7 @@ docker run --rm -t --network host ghcr.io/zaproxy/zaproxy:stable zap-baseline.py
 
 ## Try breaking it (demo)
 
-- **Secrets:** commit a file containing `acme_live_0123456789abcdef0123456789abcdef` → Gitleaks custom rule fails.
+- **Secrets:** commit a file containing `acme_live_` followed by any 32 hex characters → Gitleaks custom rule fails.
 - **SCA:** `npm i lodash@4.17.15` in `app/` → Trivy fs + Dependency-Check fail on known CVEs.
 - **SAST:** add `eval(req.query.code)` to a route → Sonar flags a vulnerability; Quality Gate fails.
 - **DAST:** remove `app.use(helmet())` → ZAP fails on missing CSP / X-Content-Type-Options headers.

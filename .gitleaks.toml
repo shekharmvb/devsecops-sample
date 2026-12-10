@@ -22,3 +22,8 @@ paths = [
 regexes = [
   '''EXAMPLE_KEY_DO_NOT_USE''',
 ]
+
+regexes = [
+  '''EXAMPLE_KEY_DO_NOT_USE''',
+  '''acme_live_0123456789abcdef0123456789abcdef''',
+]
